@@ -253,3 +253,41 @@ MIT © 2026 DermaCart AI+ · [syrtm](https://github.com/syrtm)
 **Powered by Google Gemini 1.5 Flash · Built for Hackathon'26**
 
 </div>
+
+## Ürün Analitiği ve A/B Testi
+
+Olaylar Mixpanel'e ve (tanımlıysa) Google Analytics 4'e birlikte gönderilir (`lib/analytics.ts`). Token/ID yoksa uygulama analitiksiz çalışır.
+
+`.env.local` (repoya girmez):
+```
+NEXT_PUBLIC_MIXPANEL_TOKEN=...
+NEXT_PUBLIC_GA_MEASUREMENT_ID=G-...
+```
+
+### Olaylar
+| Olay | Ne zaman | Önemli alanlar |
+|---|---|---|
+| `app_opened` | Sayfa her açıldığında (retention dönüş olayı) | referrer |
+| `product_added_to_cart` | Sepete ekleme | product_id, price, discount_pct, source (catalog / cross_sell) |
+| `product_removed_from_cart` | Sepetten çıkarma | product_id, price |
+| `cart_analysis_requested` | Analiz butonu | cart_size, cart_value |
+| `cart_analysis_completed` | Analiz sonucu | risk_score, has_conflict, used_fallback, duration_ms |
+| `cart_analysis_failed` | Hata | error_message |
+| `cross_sell_shown` | Önerilen ürün teklifi gösterildi | recommended_product_id, list_price, offer_price, discount_pct |
+| `cross_sell_added` | Teklif sepete eklendi | aynı alanlar |
+
+Tüm olaylarda `ui_variant` ve `is_test` (geliştirme ortamı) süper özellikleri vardır.
+
+### Huni
+`product_added_to_cart → cart_analysis_requested → cart_analysis_completed → cross_sell_shown → cross_sell_added`
+
+### A/B testi: çapraz satış fiyat teklifi
+- Kullanıcı ilk ziyarette rastgele `variant_a` ya da `variant_b`'ye atanır (localStorage, kalıcı).
+- `variant_a` (kontrol): önerilen ürün liste fiyatıyla.
+- `variant_b`: aynı ürün "birlikte %10 indirim" teklifiyle.
+- Birincil metrik: `cross_sell_shown → cross_sell_added` dönüşümü; ikincil: sepet değeri (`cart_value`).
+
+### Retention
+Mixpanel Retention raporu: başlangıç olayı `app_opened`, dönüş olayı `app_opened` (ya da `cart_analysis_completed`).
+
+Not: Bu bir prototip; gerçek kullanıcı trafiği yoktur. Geliştirme ortamındaki olaylar `is_test: true` ile işaretlidir ve sonuç/dönüşüm iddiası içermez.

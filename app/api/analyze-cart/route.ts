@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI, GenerativeModel } from "@google/generative-ai";
+import { pickSafeAlternative } from "@/lib/catalog";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -8,6 +9,8 @@ export interface B2BAnalysisResult {
   summary: string;
   conflictAnalysis: string;
   crossSellRecommendation: string;
+  /** Katalogdaki önerilen güvenli ürün (sepete eklenebilir); uygun ürün yoksa null. */
+  recommendedProductId?: number | null;
 }
 
 // ─── Mock Fallback ────────────────────────────────────────────────────────────
@@ -23,9 +26,9 @@ const MOCK_ANALYSIS: B2BAnalysisResult = {
 };
 
 /** API hatalarında 2 saniyelik düşünme simülasyonu yaparak mock döndürür. */
-async function getFallbackWithDelay(): Promise<NextResponse> {
+async function getFallbackWithDelay(recommendedProductId: number | null): Promise<NextResponse> {
   await new Promise((resolve) => setTimeout(resolve, 2000));
-  return NextResponse.json(MOCK_ANALYSIS);
+  return NextResponse.json({ ...MOCK_ANALYSIS, recommendedProductId, usedFallback: true });
 }
 
 // ─── Prompt Builder ───────────────────────────────────────────────────────────
@@ -78,15 +81,18 @@ function validateProducts(products: unknown): products is string[] {
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
-  const { products } = body;
+  const { products, productIds } = body;
 
   if (!validateProducts(products)) {
     return NextResponse.json({ error: "Sepet boş veya geçersiz." }, { status: 400 });
   }
 
+  const cartIds: number[] = Array.isArray(productIds) ? productIds.filter((x: unknown) => typeof x === "number") : [];
+  const recommendedProductId = pickSafeAlternative(cartIds);
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === "your_gemini_api_key_here") {
-    return getFallbackWithDelay();
+    return getFallbackWithDelay(recommendedProductId);
   }
 
   const productList = products.join(", ");
@@ -96,9 +102,9 @@ export async function POST(req: NextRequest) {
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
     const data = await callGeminiAgent(model, prompt);
-    return NextResponse.json(data);
+    return NextResponse.json({ ...data, recommendedProductId, usedFallback: false });
   } catch (error: unknown) {
     console.error("[DermaCart AI+] Gemini agent error:", error);
-    return getFallbackWithDelay();
+    return getFallbackWithDelay(recommendedProductId);
   }
 }

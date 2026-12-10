@@ -4,10 +4,15 @@ import { useState } from "react";
 import { Product } from "./ProductCard";
 import { TrashIcon, SparklesIcon } from "./Icons";
 import AnalysisCard, { B2BAnalysis } from "./AnalysisCard";
+import CrossSellOffer from "./CrossSellOffer";
+import { UiVariant, track } from "@/lib/analytics";
 
 interface CartPanelProps {
   cartItems: Product[];
+  catalog: Product[];
+  variant: UiVariant;
   onRemove: (id: number) => void;
+  onAddOffer: (product: Product, offer: { discountPct: number; offerPrice: string }) => void;
 }
 
 // ─── 3-Stage Agentic Loader ───────────────────────────────────────────────────
@@ -108,7 +113,7 @@ function AgentLoader({ activeStage }: { activeStage: number }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
+export default function CartPanel({ cartItems, catalog, variant, onRemove, onAddOffer }: CartPanelProps) {
   const [agentStage, setAgentStage] = useState<number | null>(null);
   const [analysis, setAnalysis] = useState<B2BAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +134,12 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
     setAnalysis(null);
     setError(null);
     setAgentStage(0);
+    const startedAt = performance.now();
+    track("cart_analysis_requested", {
+      cart_size: cartItems.length,
+      cart_value: Math.round(totalPrice * 100) / 100,
+      product_ids: cartItems.map((p) => p.id),
+    });
 
     // Stage 1 → 2 after 900ms (visible to jury)
     const t1 = setTimeout(() => setAgentStage(1), 900);
@@ -139,7 +150,10 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
       const response = await fetch("/api/analyze-cart", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ products: cartItems.map((p) => p.name) }),
+        body: JSON.stringify({
+          products: cartItems.map((p) => p.name),
+          productIds: cartItems.map((p) => p.id),
+        }),
       });
 
       const data = await response.json();
@@ -148,9 +162,19 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
       await new Promise((resolve) => setTimeout(resolve, 600));
 
       if (!response.ok) throw new Error(data.error || "Analiz başarısız.");
-      setAnalysis(data as B2BAnalysis);
+      const result = data as B2BAnalysis;
+      setAnalysis(result);
+      track("cart_analysis_completed", {
+        risk_score: result.riskScore,
+        has_conflict: result.riskScore >= 4,
+        used_fallback: !!result.usedFallback,
+        duration_ms: Math.round(performance.now() - startedAt),
+        cart_size: cartItems.length,
+      });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Bir hata oluştu.");
+      const message = err instanceof Error ? err.message : "Bir hata oluştu.";
+      setError(message);
+      track("cart_analysis_failed", { error_message: message.slice(0, 100) });
     } finally {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -234,6 +258,20 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
 
       {/* B2B Analysis Result */}
       {analysis && !isLoading && <AnalysisCard data={analysis} />}
+
+      {/* A/B: önerilen ürün teklifi (liste fiyatı ya da paket indirimi) */}
+      {analysis && !isLoading && (() => {
+        const recommended = catalog.find((p) => p.id === analysis.recommendedProductId);
+        if (!recommended) return null;
+        return (
+          <CrossSellOffer
+            product={recommended}
+            variant={variant}
+            inCart={!!cartItems.find((p) => p.id === recommended.id)}
+            onAdd={onAddOffer}
+          />
+        );
+      })()}
     </div>
   );
 }

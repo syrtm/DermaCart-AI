@@ -12,6 +12,9 @@ export interface Product {
   description: string;
   activeIngredient: string;
   emoji: string;
+  /** Çapraz satış teklifiyle eklendiyse: indirim yüzdesi ve indirimsiz fiyat */
+  discountPct?: number;
+  listPrice?: string;
 }
 
 interface ProductCardProps {

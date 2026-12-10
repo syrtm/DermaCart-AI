@@ -3,6 +3,8 @@
 import { useState, useEffect } from "react";
 import ProductCard, { Product } from "@/components/ProductCard";
 import CartPanel from "@/components/CartPanel";
+import { getVariant, initAnalytics, track, UiVariant } from "@/lib/analytics";
+import { parsePrice } from "@/lib/catalog";
 
 function ProductSkeleton() {
   return (
@@ -22,6 +24,14 @@ export default function HomePage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [cartItems, setCartItems] = useState<Product[]>([]);
+  // Varyant yalnız analiz sonrası (tarayıcıda) gösterildiği için SSR farkı ekrana yansımaz.
+  const [variant] = useState<UiVariant>(() => getVariant());
+
+  // Analitik: her açılışta app_opened (Mixpanel retention raporunun dönüş olayı)
+  useEffect(() => {
+    initAnalytics();
+    track("app_opened", { referrer: document.referrer || "direct" });
+  }, []);
 
   useEffect(() => {
     fetch("/api/products")
@@ -31,14 +41,33 @@ export default function HomePage() {
       .finally(() => setProductsLoading(false));
   }, []);
 
-  const addToCart = (product: Product) => {
-    if (!cartItems.find((p) => p.id === product.id)) {
-      setCartItems((prev) => [...prev, product]);
-    }
+  const addToCart = (product: Product, source: "catalog" | "cross_sell" = "catalog") => {
+    if (cartItems.find((p) => p.id === product.id)) return;
+    setCartItems((prev) => [...prev, product]);
+    track("product_added_to_cart", {
+      product_id: product.id,
+      product_name: product.name,
+      price: parsePrice(product.price),
+      discount_pct: product.discountPct ?? 0,
+      source,
+      cart_size_after: cartItems.length + 1,
+    });
+  };
+
+  const addOfferToCart = (product: Product, offer: { discountPct: number; offerPrice: string }) => {
+    const item: Product =
+      offer.discountPct > 0
+        ? { ...product, price: offer.offerPrice, listPrice: product.price, discountPct: offer.discountPct }
+        : product;
+    addToCart(item, "cross_sell");
   };
 
   const removeFromCart = (id: number) => {
+    const removed = cartItems.find((p) => p.id === id);
     setCartItems((prev) => prev.filter((p) => p.id !== id));
+    if (removed) {
+      track("product_removed_from_cart", { product_id: id, price: parsePrice(removed.price) });
+    }
   };
 
   return (
@@ -95,7 +124,7 @@ export default function HomePage() {
                       key={product.id}
                       product={product}
                       isInCart={!!cartItems.find((p) => p.id === product.id)}
-                      onAdd={addToCart}
+                      onAdd={(p) => addToCart(p)}
                     />
                   ))}
             </div>
@@ -120,7 +149,13 @@ export default function HomePage() {
           {/* Sağ — Sepet */}
           <div className="lg:w-80 xl:w-96 flex-shrink-0">
             <div className="sticky top-24">
-              <CartPanel cartItems={cartItems} onRemove={removeFromCart} />
+              <CartPanel
+                cartItems={cartItems}
+                catalog={products}
+                variant={variant}
+                onRemove={removeFromCart}
+                onAddOffer={addOfferToCart}
+              />
             </div>
           </div>
         </div>

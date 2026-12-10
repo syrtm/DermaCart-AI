@@ -7,6 +7,8 @@ export interface B2BAnalysis {
   summary: string;
   conflictAnalysis: string;
   crossSellRecommendation: string;
+  recommendedProductId?: number | null;
+  usedFallback?: boolean;
 }
 
 // ─── Risk Score Badge ─────────────────────────────────────────────────────────
