@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import ProductCard, { Product } from "@/components/ProductCard";
 import CartPanel from "@/components/CartPanel";
-import { getVariant, initAnalytics, track, UiVariant } from "@/lib/analytics";
+import { getVariant, initAnalytics, track, trackOnce, UiVariant } from "@/lib/analytics";
 import { parsePrice } from "@/lib/catalog";
 
 function ProductSkeleton() {
@@ -30,7 +30,7 @@ export default function HomePage() {
   // Analitik: her açılışta app_opened (Mixpanel retention raporunun dönüş olayı)
   useEffect(() => {
     initAnalytics();
-    track("app_opened", { referrer: document.referrer || "direct" });
+    trackOnce("app_opened", "app_opened", { referrer: document.referrer || "direct" });
   }, []);
 
   useEffect(() => {

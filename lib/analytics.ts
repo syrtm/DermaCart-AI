@@ -14,6 +14,8 @@ const VARIANT_KEY = "dc_ui_variant";
 export const BUNDLE_DISCOUNT_PCT = 10;
 
 let initialized = false;
+// Geliştirme modunda React Strict Mode efektleri iki kez çalıştırır; aynı anahtarlı olay bir kez gönderilir.
+const sentOnce = new Set<string>();
 
 declare global {
   interface Window {
@@ -45,6 +47,13 @@ export function initAnalytics(): void {
   if (GA_ID && window.gtag) {
     window.gtag("set", "user_properties", superProps);
   }
+}
+
+/** Aynı `key` için olayı yalnız bir kez gönderir (ör. bir teklifin gösterimi, sayfa açılışı). */
+export function trackOnce(key: string, event: string, props: Record<string, unknown> = {}): void {
+  if (sentOnce.has(key)) return;
+  sentOnce.add(key);
+  track(event, props);
 }
 
 export function track(event: string, props: Record<string, unknown> = {}): void {

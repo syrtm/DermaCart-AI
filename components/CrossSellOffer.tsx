@@ -2,10 +2,12 @@
 
 import { useEffect } from "react";
 import { Product } from "./ProductCard";
-import { BUNDLE_DISCOUNT_PCT, UiVariant, track } from "@/lib/analytics";
+import { BUNDLE_DISCOUNT_PCT, UiVariant, track, trackOnce } from "@/lib/analytics";
 import { formatPrice, parsePrice } from "@/lib/catalog";
 
 interface CrossSellOfferProps {
+  /** Her analiz sonucu için benzersiz: aynı teklif gösterimi iki kez sayılmasın */
+  impressionId: string;
   product: Product;
   variant: UiVariant;
   inCart: boolean;
@@ -18,22 +20,22 @@ interface CrossSellOfferProps {
  * variant_b: "%10 paket indirimiyle ekle".
  * Ölçülen: cross_sell_shown → cross_sell_added dönüşümü, varyanta göre.
  */
-export default function CrossSellOffer({ product, variant, inCart, onAdd }: CrossSellOfferProps) {
+export default function CrossSellOffer({ impressionId, product, variant, inCart, onAdd }: CrossSellOfferProps) {
   const listPrice = parsePrice(product.price);
   const discountPct = variant === "variant_b" ? BUNDLE_DISCOUNT_PCT : 0;
   const offerValue = Math.round(listPrice * (1 - discountPct / 100) * 100) / 100;
   const offerPrice = formatPrice(offerValue);
 
   useEffect(() => {
-    track("cross_sell_shown", {
+    trackOnce(`cross_sell_shown:${impressionId}`, "cross_sell_shown", {
       recommended_product_id: product.id,
       list_price: listPrice,
       offer_price: offerValue,
       discount_pct: discountPct,
     });
-    // Teklif her gösterildiğinde bir kez
+    // Teklif her analiz sonucunda bir kez
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [product.id, variant]);
+  }, [impressionId]);
 
   const handleAdd = () => {
     track("cross_sell_added", {

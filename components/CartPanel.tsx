@@ -117,6 +117,7 @@ export default function CartPanel({ cartItems, catalog, variant, onRemove, onAdd
   const [agentStage, setAgentStage] = useState<number | null>(null);
   const [analysis, setAnalysis] = useState<B2BAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [analysisId, setAnalysisId] = useState(0);
 
   const isLoading = agentStage !== null;
 
@@ -164,6 +165,7 @@ export default function CartPanel({ cartItems, catalog, variant, onRemove, onAdd
       if (!response.ok) throw new Error(data.error || "Analiz başarısız.");
       const result = data as B2BAnalysis;
       setAnalysis(result);
+      setAnalysisId((n) => n + 1);
       track("cart_analysis_completed", {
         risk_score: result.riskScore,
         has_conflict: result.riskScore >= 4,
@@ -265,6 +267,7 @@ export default function CartPanel({ cartItems, catalog, variant, onRemove, onAdd
         if (!recommended) return null;
         return (
           <CrossSellOffer
+            impressionId={String(analysisId)}
             product={recommended}
             variant={variant}
             inCart={!!cartItems.find((p) => p.id === recommended.id)}
