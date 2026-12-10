@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import ProductCard, { Product } from "@/components/ProductCard";
 import CartPanel from "@/components/CartPanel";
+import { initAnalytics, track } from "@/lib/analytics";
 
 function ProductSkeleton() {
   return (
@@ -24,6 +25,11 @@ export default function HomePage() {
   const [cartItems, setCartItems] = useState<Product[]>([]);
 
   useEffect(() => {
+    // İlk ziyarette variant atanır ve super property olarak kaydedilir.
+    initAnalytics();
+  }, []);
+
+  useEffect(() => {
     fetch("/api/products")
       .then((r) => r.json())
       .then((data: Product[]) => setProducts(data))
@@ -31,14 +37,22 @@ export default function HomePage() {
       .finally(() => setProductsLoading(false));
   }, []);
 
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product, source: "catalog" | "cross_sell" = "catalog") => {
     if (!cartItems.find((p) => p.id === product.id)) {
       setCartItems((prev) => [...prev, product]);
+      track("product_added_to_cart", {
+        product_id: product.id,
+        product_name: product.name,
+        // Katalogda ayrı kategori alanı yok; badge kategori olarak kullanılıyor.
+        category: product.badge,
+        source,
+      });
     }
   };
 
   const removeFromCart = (id: number) => {
     setCartItems((prev) => prev.filter((p) => p.id !== id));
+    track("product_removed_from_cart", { product_id: id });
   };
 
   return (
@@ -72,7 +86,7 @@ export default function HomePage() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         <div className="flex flex-col lg:flex-row gap-8">
           {/* Sol — Ürünler */}
-          <div className="flex-1">
+          <div id="katalog" className="flex-1 scroll-mt-24">
             <div className="mb-6">
               <div className="flex items-center gap-2 mb-1">
                 <h2 className="text-2xl font-bold text-gray-900">Cilt Bakım Kataloğu</h2>
@@ -95,7 +109,7 @@ export default function HomePage() {
                       key={product.id}
                       product={product}
                       isInCart={!!cartItems.find((p) => p.id === product.id)}
-                      onAdd={addToCart}
+                      onAdd={(p) => addToCart(p, "catalog")}
                     />
                   ))}
             </div>
@@ -120,7 +134,12 @@ export default function HomePage() {
           {/* Sağ — Sepet */}
           <div className="lg:w-80 xl:w-96 flex-shrink-0">
             <div className="sticky top-24">
-              <CartPanel cartItems={cartItems} onRemove={removeFromCart} />
+              <CartPanel
+                cartItems={cartItems}
+                catalog={products}
+                onRemove={removeFromCart}
+                onAdd={addToCart}
+              />
             </div>
           </div>
         </div>

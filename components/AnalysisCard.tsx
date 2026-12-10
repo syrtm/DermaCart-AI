@@ -1,12 +1,25 @@
 "use client";
 
-import { AlertTriangleIcon, ShieldCheckIcon, SparklesIcon } from "./Icons";
+import { AlertTriangleIcon, ShieldCheckIcon, SparklesIcon, ShoppingCartIcon, CheckIcon } from "./Icons";
+import { Product } from "./ProductCard";
+import type { UiVariant } from "@/lib/analytics";
 
 export interface B2BAnalysis {
   riskScore: number;
   summary: string;
   conflictAnalysis: string;
   crossSellRecommendation: string;
+  recommendedProductId: number | null;
+  source: "gemini" | "fallback";
+}
+
+export interface CrossSellProps {
+  variant: UiVariant;
+  /** Katalogda eşleşen önerilen ürün; eşleşme yoksa null. */
+  recommendedProduct: Product | null;
+  isRecommendedInCart: boolean;
+  onAddRecommended: (product: Product) => void;
+  onViewRecommended: () => void;
 }
 
 // ─── Risk Score Badge ─────────────────────────────────────────────────────────
@@ -67,9 +80,66 @@ function ScientificReference() {
   );
 }
 
+// ─── Cross-sell (A/B) ─────────────────────────────────────────────────────────
+
+function CrossSellCard({ text, crossSell }: { text: string; crossSell: CrossSellProps }) {
+  const { variant, recommendedProduct, isRecommendedInCart, onAddRecommended, onViewRecommended } =
+    crossSell;
+
+  return (
+    <div className="bg-gradient-to-br from-sky-50 to-cyan-50 border border-sky-200 rounded-2xl p-4">
+      <div className="flex items-center gap-2 mb-3">
+        <ShieldCheckIcon className="w-4 h-4 text-sky-600" />
+        <span className="text-xs font-bold text-sky-700 uppercase tracking-wide">
+          🛒 B2B Çapraz Satış & Stok Önerisi
+        </span>
+      </div>
+      <p className="text-sm text-sky-800 leading-relaxed">{text}</p>
+
+      {variant === "variant_b" &&
+        (recommendedProduct ? (
+          <button
+            onClick={() => onAddRecommended(recommendedProduct)}
+            disabled={isRecommendedInCart}
+            className={`mt-4 w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all duration-200 ${
+              isRecommendedInCart
+                ? "bg-green-50 text-green-600 border border-green-200 cursor-default"
+                : "bg-sky-600 text-white hover:bg-sky-700 active:scale-95"
+            }`}
+          >
+            {isRecommendedInCart ? (
+              <>
+                <CheckIcon className="w-4 h-4" />
+                Sepette
+              </>
+            ) : (
+              <>
+                <ShoppingCartIcon className="w-4 h-4" />
+                Önerilen ürünü sepete ekle
+              </>
+            )}
+          </button>
+        ) : (
+          <button
+            onClick={onViewRecommended}
+            className="mt-4 w-full py-2.5 px-4 rounded-xl text-sm font-semibold border border-sky-300 text-sky-700 bg-white hover:bg-sky-50 transition-colors active:scale-95"
+          >
+            Ürünü incele
+          </button>
+        ))}
+    </div>
+  );
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function AnalysisCard({ data }: { data: B2BAnalysis }) {
+export default function AnalysisCard({
+  data,
+  crossSell,
+}: {
+  data: B2BAnalysis;
+  crossSell: CrossSellProps;
+}) {
   return (
     <div className="space-y-3 animate-fade-in">
       {/* Summary */}
@@ -98,15 +168,7 @@ export default function AnalysisCard({ data }: { data: B2BAnalysis }) {
       </div>
 
       {/* Cross-sell */}
-      <div className="bg-gradient-to-br from-sky-50 to-cyan-50 border border-sky-200 rounded-2xl p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <ShieldCheckIcon className="w-4 h-4 text-sky-600" />
-          <span className="text-xs font-bold text-sky-700 uppercase tracking-wide">
-            🛒 B2B Çapraz Satış & Stok Önerisi
-          </span>
-        </div>
-        <p className="text-sm text-sky-800 leading-relaxed">{data.crossSellRecommendation}</p>
-      </div>
+      <CrossSellCard text={data.crossSellRecommendation} crossSell={crossSell} />
 
       {/* Scientific Reference */}
       <ScientificReference />

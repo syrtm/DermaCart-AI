@@ -4,10 +4,22 @@ import { useState } from "react";
 import { Product } from "./ProductCard";
 import { TrashIcon, SparklesIcon } from "./Icons";
 import AnalysisCard, { B2BAnalysis } from "./AnalysisCard";
+import { track, getVariant, CONFLICT_RISK_THRESHOLD, type UiVariant } from "@/lib/analytics";
 
 interface CartPanelProps {
   cartItems: Product[];
+  /** Önerilen ürünü katalogdan çözmek için (variant_b butonu). */
+  catalog: Product[];
   onRemove: (id: number) => void;
+  onAdd: (product: Product, source: "catalog" | "cross_sell") => void;
+}
+
+type AnalysisErrorType = "network_error" | "http_error" | "invalid_response" | "unknown";
+
+class AnalysisError extends Error {
+  constructor(public readonly type: AnalysisErrorType, message: string) {
+    super(message);
+  }
 }
 
 // ─── 3-Stage Agentic Loader ───────────────────────────────────────────────────
@@ -108,10 +120,11 @@ function AgentLoader({ activeStage }: { activeStage: number }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
+export default function CartPanel({ cartItems, catalog, onRemove, onAdd }: CartPanelProps) {
   const [agentStage, setAgentStage] = useState<number | null>(null);
   const [analysis, setAnalysis] = useState<B2BAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [variant, setVariant] = useState<UiVariant>("variant_a");
 
   const isLoading = agentStage !== null;
 
@@ -130,6 +143,12 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
     setError(null);
     setAgentStage(0);
 
+    track("cart_analysis_requested", {
+      cart_size: cartItems.length,
+      product_ids: cartItems.map((p) => p.id),
+    });
+    const startedAt = performance.now();
+
     // Stage 1 → 2 after 900ms (visible to jury)
     const t1 = setTimeout(() => setAgentStage(1), 900);
     // Stage 2 → 3 after 1800ms
@@ -140,16 +159,45 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ products: cartItems.map((p) => p.name) }),
+      }).catch(() => {
+        throw new AnalysisError("network_error", "Sunucuya ulaşılamadı.");
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
+      // Yapay 600ms bekleme öncesi ölçülür: kullanıcıya değil API'ye ait süre.
+      const durationMs = Math.round(performance.now() - startedAt);
 
       // Ensure stage 3 is visible for at least 600ms before result renders
       await new Promise((resolve) => setTimeout(resolve, 600));
 
-      if (!response.ok) throw new Error(data.error || "Analiz başarısız.");
-      setAnalysis(data as B2BAnalysis);
+      if (!response.ok) {
+        throw new AnalysisError("http_error", data?.error || "Analiz başarısız.");
+      }
+      if (!data || typeof data.riskScore !== "number") {
+        throw new AnalysisError("invalid_response", "Analiz sonucu okunamadı.");
+      }
+
+      const result = data as B2BAnalysis;
+      const uiVariant = getVariant();
+      track("cart_analysis_completed", {
+        risk_score: result.riskScore,
+        has_conflict: result.riskScore > CONFLICT_RISK_THRESHOLD,
+        duration_ms: durationMs,
+        source: result.source,
+      });
+      setVariant(uiVariant);
+      setAnalysis(result);
+
+      if (result.crossSellRecommendation) {
+        track("cross_sell_shown", {
+          ui_variant: uiVariant,
+          recommended_product_id: result.recommendedProductId,
+        });
+      }
     } catch (err: unknown) {
+      track("cart_analysis_failed", {
+        error_type: err instanceof AnalysisError ? err.type : "unknown",
+      });
       setError(err instanceof Error ? err.message : "Bir hata oluştu.");
     } finally {
       clearTimeout(t1);
@@ -233,7 +281,33 @@ export default function CartPanel({ cartItems, onRemove }: CartPanelProps) {
       )}
 
       {/* B2B Analysis Result */}
-      {analysis && !isLoading && <AnalysisCard data={analysis} />}
+      {analysis && !isLoading && (
+        <AnalysisCard
+          data={analysis}
+          crossSell={{
+            variant,
+            recommendedProduct:
+              catalog.find((p) => p.id === analysis.recommendedProductId) ?? null,
+            isRecommendedInCart: cartItems.some((p) => p.id === analysis.recommendedProductId),
+            onAddRecommended: (product) => {
+              track("cross_sell_clicked", {
+                ui_variant: variant,
+                action: "add_to_cart",
+                recommended_product_id: product.id,
+              });
+              onAdd(product, "cross_sell");
+            },
+            onViewRecommended: () => {
+              track("cross_sell_clicked", {
+                ui_variant: variant,
+                action: "view",
+                recommended_product_id: null,
+              });
+              document.getElementById("katalog")?.scrollIntoView({ behavior: "smooth" });
+            },
+          }}
+        />
+      )}
     </div>
   );
 }

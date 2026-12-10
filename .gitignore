@@ -30,8 +30,15 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# JVM / Git Bash crash dumps
+hs_err_pid*.log
+replay_pid*.log
+*.stackdump
+
 # env files (can opt-in for committing if needed)
 .env*
+.env.local
+!.env.local.example
 
 # vercel
 .vercel

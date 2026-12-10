@@ -63,7 +63,11 @@ dermacart-ai/
 │   ├── AnalysisCard.tsx            # B2B analiz sonuç kartları
 │   └── Icons.tsx                   # SVG ikon seti
 │
-├── .env.local                      # GEMINI_API_KEY (git'e eklenmez)
+├── lib/
+│   ├── analytics.ts                # Mixpanel init/track + A/B variant ataması
+│   └── catalog.ts                  # Tek kaynak ürün kataloğu
+│
+├── .env.local                      # GEMINI_API_KEY, NEXT_PUBLIC_MIXPANEL_TOKEN (git'e eklenmez)
 └── .env.local.example              # Ortam değişkeni şablonu
 ```
 
@@ -151,6 +155,8 @@ Tarayıcıda `http://localhost:3000` adresini açın.
 ```env
 # .env.local
 GEMINI_API_KEY=your_gemini_api_key_here
+NEXT_PUBLIC_MIXPANEL_TOKEN=            # boşsa analitik kapalı
+NEXT_PUBLIC_ANALYTICS_IS_TEST=         # opsiyonel, "true" → prod build'de de is_test
 ```
 
 ---
@@ -201,9 +207,65 @@ async function getFallbackWithDelay(): Promise<NextResponse> {
   "riskScore": 8,
   "summary": "Sepetinizde yüksek risk taşıyan aktif içerik kombinasyonu tespit edildi...",
   "conflictAnalysis": "Retinol ve Salisilik Asit (BHA) aynı anda uygulandığında TEWL %40'a...",
-  "crossSellRecommendation": "SKU: CERAVE-BARRIER-REPAIR-50ML — CeraVe Cilt Bariyeri Onarıcı Krem..."
+  "crossSellRecommendation": "CeraVe Hyalüronik Asit Nemlendirici (Ceramide + Hyalüronik Asit)...",
+  "recommendedProductId": 4,
+  "source": "fallback"
 }
 ```
+
+- `recommendedProductId`: Öneri katalogdaki bir ürünse onun `id`'si, değilse `null`. Model katalog listesini prompt'ta görür; sunucu dönen id'yi katalogda var mı ve sepette yok mu diye doğrular, aksi halde `null` yazar.
+- `source`: `"gemini"` gerçek model cevabı, `"fallback"` mock cevap (anahtar yok ya da Gemini hatası).
+
+---
+
+## 📈 Analytics
+
+Ürün analitiği Mixpanel (`mixpanel-browser`) ile tarayıcıdan gönderilir. Tüm çağrılar `lib/analytics.ts` üzerinden geçer.
+
+- Token `NEXT_PUBLIC_MIXPANEL_TOKEN` ortam değişkeninden okunur. **Token yoksa `track()` hiçbir şey yapmaz**; uygulama analitiksiz çalışır.
+- Mixpanel proje token'ı tarayıcı bundle'ına gömülür (tasarım gereği public); yine de `.env.local` commitlenmez.
+- Analitik hataları yutulur, ürün akışını kesmez.
+
+### Olaylar
+
+| Olay | Ne zaman | Özellikler |
+|------|----------|------------|
+| `product_added_to_cart` | Katalogdan ya da cross-sell butonundan sepete ekleme | `product_id`, `product_name`, `category` (katalogdaki `badge`), `source` (`catalog` \| `cross_sell`) |
+| `product_removed_from_cart` | Sepetten silme | `product_id` |
+| `cart_analysis_requested` | "Analiz Et" ile API isteği atıldığında (≥2 ürün) | `cart_size`, `product_ids` |
+| `cart_analysis_completed` | Geçerli analiz cevabı alındığında | `risk_score`, `has_conflict` (`risk_score > 3`), `duration_ms` (API süresi, UI'daki yapay 600 ms hariç), `source` (`gemini` \| `fallback`) |
+| `cart_analysis_failed` | İstek başarısız olduğunda | `error_type` (`network_error` \| `http_error` \| `invalid_response` \| `unknown`) |
+| `cross_sell_shown` | Analiz kartı cross-sell önerisiyle gösterildiğinde | `ui_variant`, `recommended_product_id` |
+| `cross_sell_clicked` | Cross-sell butonuna tıklandığında (yalnız `variant_b`) | `ui_variant`, `action` (`add_to_cart` \| `view`), `recommended_product_id` |
+
+**Super property'ler** (her olaya otomatik eklenir): `ui_variant`, `is_test`.
+
+> Not: `/api/analyze-cart` Gemini hatasında hata değil mock döndürür. Bu yüzden `cart_analysis_failed` yalnız ağ/400/bozuk cevap durumlarında tetiklenir; mock sonuçlar `cart_analysis_completed` içinde `source = fallback` ile ayrılır. Gerçek model performansını analiz ederken `source = gemini` filtresi uygulayın.
+
+### Huni
+
+```
+product_added_to_cart → cart_analysis_requested → cart_analysis_completed → cross_sell_shown → cross_sell_clicked
+```
+
+Son adım yalnız `variant_b`'de mümkündür; `variant_a`'da huni tasarım gereği `cross_sell_shown`'da biter. A/B karşılaştırmasının asıl metriği bu yüzden `cross_sell_clicked` değil, cross-sell gösterimi sonrası **`product_added_to_cart` (`source = cross_sell`)** ya da genel sepet büyüklüğüdür; `variant_a` için bu değer 0'dır, dolayısıyla deney "buton ekleme dönüşüm yaratıyor mu" sorusunu ölçer.
+
+### A/B kurgusu (cross-sell gösterimi)
+
+| Variant | UI |
+|---------|----|
+| `variant_a` (kontrol) | AnalysisCard'da yalnız cross-sell metni |
+| `variant_b` | Aynı metin + buton. Öneri katalogla eşleşiyorsa **"Önerilen ürünü sepete ekle"** (ürünü sepete ekler), eşleşmiyorsa **"Ürünü incele"** (kataloğa kaydırır) |
+
+- Atama ilk ziyarette `Math.random()` ile %50/%50 yapılır, `localStorage` (`dermacart_ui_variant`) içinde saklanır ve Mixpanel'e `ui_variant` super property'si olarak kaydedilir.
+- Atama cihaz/tarayıcı bazlıdır: localStorage temizlenirse ya da farklı tarayıcıdan girilirse kullanıcı yeniden atanabilir.
+- Henüz gerçek kullanıcı trafiği yoktur; bu repoda herhangi bir dönüşüm sonucu raporlanmamıştır.
+
+### Test verisi
+
+- `next dev` ile çalışırken (`NODE_ENV !== "production"`) her olay `is_test: true` taşır.
+- Production build'i demo/preview amaçlı çalıştırıyorsanız `NEXT_PUBLIC_ANALYTICS_IS_TEST=true` ile aynı işaretleme açılır.
+- Mixpanel raporlarında gerçek veri için `is_test` ≠ `true` filtresi kullanın.
 
 ---
 
